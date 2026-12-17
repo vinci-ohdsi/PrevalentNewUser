@@ -1,0 +1,9 @@
+pandoc: 3.8.3
+pkgdown: 2.2.1
+pkgdown_sha: ~
+articles:
+  UsingWithCohortMethod: UsingWithCohortMethod.html
+last_built: 2026-12-17T21:35Z
+urls:
+  reference: https://ob325.github.io/PrevalentNewUser/reference
+  article: https://ob325.github.io/PrevalentNewUser/articles
