@@ -9,4 +9,5 @@
 ^\.claude$
 ^README\.md$
 ^_pkgdown\.yml$
+^docs$
 ^vignettes/SingleStudy\.qmd$

@@ -15,6 +15,11 @@
 # limitations under the License.
 
 eunomiaAvailable <- function() {
-  requireNamespace("Eunomia", quietly = TRUE) &&
+  identical(Sys.getenv("NOT_CRAN"), "true") &&
+    requireNamespace("Eunomia", quietly = TRUE) &&
     requireNamespace("DatabaseConnector", quietly = TRUE)
+}
+
+cohortMethodAvailable <- function() {
+  requireNamespace("CohortMethod", quietly = TRUE)
 }

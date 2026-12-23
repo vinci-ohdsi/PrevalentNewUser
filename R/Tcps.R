@@ -135,7 +135,7 @@ TcpsArgs <- R6::R6Class(
 #' *Pharmacoepidemiol Drug Saf* 2017;26(4):459-468. \doi{10.1002/pds.4117}
 #'
 #' @examples
-#' \dontrun{
+#' \donttest{
 #' # Default settings (Laplace prior with cross-validation)
 #' tcpsArgs <- createTcpsArgs()
 #'
@@ -175,11 +175,13 @@ createTcpsArgs <- function(prior = NULL,
 #'
 #' The returned data frame is identical to `population` with an added
 #' `propensityScore` column (P(treatment = 1 | covariates) in \[0, 1\]).
-#' It can be passed directly to `CohortMethod::matchOnPs()`.
+#' It can be passed directly to `CohortMethod::matchOnPs()` with
+#' `stratificationColumns = "exposureSet"` to enforce within-set matching.
 #'
-#' `propensityScore` is `NA` for persons whose (`subjectId`,
-#' `cohortStartDate`) combination is not found in `exposureSets`, and for
-#' persons removed by optional downsampling.
+#' Rows that cannot be assigned a propensity score (no matching entry in
+#' `exposureSets`, exposure set 0, or a degenerate CLR stratum) are removed
+#' from the returned data frame; a message reports how many were dropped and
+#' why.
 #'
 #' @details
 #' **No covariates** When the covariate table (after filtering) is empty, no
@@ -196,7 +198,11 @@ createTcpsArgs <- function(prior = NULL,
 #'   `person_id`, `exposure_set`, `index_date`, `is_switcher`.
 #' @param tcpsArgs A `TcpsArgs` object from [createTcpsArgs()].
 #'
-#' @return `population` with an additional `propensityScore` column.
+#' @return The input `population` with two columns added: `propensityScore`
+#'   (numeric, in \[0, 1\]) and `exposureSet` (integer exposure-set identifier
+#'   matching the `exposure_set` values in `exposureSets`). Rows for which a
+#'   propensity score cannot be computed are removed before returning; a message
+#'   reports how many rows were dropped and why.
 #'
 #' @seealso [createTcpsArgs()], [getDbExposureSets()],
 #'   `CohortMethod::matchOnPs()`
@@ -210,7 +216,7 @@ createTcpsArgs <- function(prior = NULL,
 #' \dontrun{
 #' exposureSets <- getDbExposureSets(...)
 #' writeComparatorCohort(...)
-#' cmData    <- CohortMethod::getDbCohortMethodData(...)
+#' cmData <- CohortMethod::getDbCohortMethodData(...)
 #' population <- CohortMethod::createStudyPopulation(cmData, ...)
 #' population <- fitTcps(population, cmData, exposureSets, createTcpsArgs())
 #' population <- CohortMethod::matchOnPs(population, ...)
@@ -238,21 +244,13 @@ fitTcps <- function(population, cohortMethodData, exposureSets, tcpsArgs) {
   # Join population with exposureSets on (subjectId, cohortStartDate) to
   # assign exposure_set to each row
   esLookup <- dplyr::select(exposureSets, "person_id", "exposure_set", "index_date") |>
-    dplyr::mutate(person_id = as.integer(.data$person_id))
+    dplyr::mutate(person_id = as.numeric(.data$person_id))
 
   pop <- dplyr::left_join(
     population,
     esLookup,
     by = c("subjectId" = "person_id", "cohortStartDate" = "index_date")
   )
-
-  nUnmatched <- sum(is.na(pop$exposure_set))
-  if (nUnmatched > 0L) {
-    message(sprintf(
-      "%d population row(s) could not be matched to an exposure set; propensityScore will be NA.",
-      nUnmatched
-    ))
-  }
 
   # Collect covariates from CohortMethodData for this population
   rowIds <- pop$rowId
@@ -280,6 +278,7 @@ fitTcps <- function(population, cohortMethodData, exposureSets, tcpsArgs) {
   if (nrow(covariates) == 0L) {
     message("No covariates found; propensityScore set to 0.5 for all persons.")
     population$propensityScore <- 0.5
+    population$exposureSet <- pop$exposure_set
     return(population)
   }
 
@@ -347,17 +346,73 @@ fitTcps <- function(population, cohortMethodData, exposureSets, tcpsArgs) {
 
   fit <- Cyclops::fitCyclopsModel(cyclopsData, prior = prior, control = control)
 
-  # predict() returns a named vector: names are rowId strings, values are
-  # the linear predictor β'x (NOT probabilities). Convert to probability.
-  linearPredictor <- stats::predict(fit)
-  rowIds <- as.integer(names(linearPredictor))
+  # Use coef(fit) to score every eligible row, not just the downsampled sample,
+  # so that maxCohortSizeForFitting does not produce NA propensity scores.
+  betaVec <- stats::coef(fit)
+  betaDf <- data.frame(
+    covariateId = as.numeric(names(betaVec)),
+    beta = as.numeric(betaVec),
+    stringsAsFactors = FALSE
+  )
+  betaDf <- betaDf[!is.na(betaDf$beta), , drop = FALSE]
 
-  # Map scores back to original population (NA for excluded/unmatched persons)
+  # Only score rows with a valid, non-zero exposure set; others remain NA.
+  eligibleRowIds <- as.integer(pop$rowId[!is.na(pop$exposure_set) & pop$exposure_set > 0L])
+
+  lpDf <- dplyr::inner_join(
+    covariates[covariates$rowId %in% eligibleRowIds, , drop = FALSE],
+    betaDf,
+    by = "covariateId"
+  ) |>
+    dplyr::mutate(contribution = .data$covariateValue * .data$beta) |>
+    dplyr::group_by(.data$rowId) |>
+    dplyr::summarise(lp = sum(.data$contribution), .groups = "drop")
+
+  # Rows with no non-zero-coefficient covariates get lp = 0 (ps = 0.5)
+  lpAll <- dplyr::left_join(
+    data.frame(rowId = eligibleRowIds),
+    lpDf,
+    by = "rowId"
+  )
+  lpAll$lp[is.na(lpAll$lp)] <- 0.0
+
+  # Map scores back to original population (NA for ineligible/unmatched persons)
   ps <- rep(NA_real_, nrow(population))
-  matchIdx <- match(rowIds, population$rowId)
+  matchIdx <- match(lpAll$rowId, population$rowId)
   valid <- !is.na(matchIdx)
-  ps[matchIdx[valid]] <- 1.0 / (1.0 + exp(-linearPredictor[valid]))
+  ps[matchIdx[valid]] <- 1.0 / (1.0 + exp(-lpAll$lp[valid]))
 
   population$propensityScore <- ps
+  population$exposureSet <- pop$exposure_set
+
+  # Drop rows with no propensity score and report the breakdown
+  naIdx <- is.na(population$propensityScore)
+  if (any(naIdx)) {
+    nSet0 <- sum(!is.na(pop$exposure_set) & pop$exposure_set == 0L & naIdx)
+    nJoinMiss <- sum(is.na(pop$exposure_set))
+    nOther <- sum(naIdx) - nSet0 - nJoinMiss
+    parts <- character(0)
+    if (nSet0 > 0L) {
+      parts <- c(parts, sprintf(
+        "%d in exposure set 0 (no prior A; excluded from TCPS matching)", nSet0
+      ))
+    }
+    if (nJoinMiss > 0L) {
+      parts <- c(parts, sprintf(
+        "%d not matched to any exposure set", nJoinMiss
+      ))
+    }
+    if (nOther > 0L) {
+      parts <- c(parts, sprintf(
+        "%d could not be scored by the model (degenerate stratum or downsampling)", nOther
+      ))
+    }
+    message(sprintf(
+      "Removing %d row(s) with NA propensityScore: %s.",
+      sum(naIdx), paste(parts, collapse = "; ")
+    ))
+    population <- population[!naIdx, , drop = FALSE]
+  }
+
   population
 }

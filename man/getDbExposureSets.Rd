@@ -11,7 +11,8 @@ getDbExposureSets(
   targetCohortId,
   comparatorPoolCohortId,
   tempEmulationSchema = NULL,
-  exposureSetDefinition = "time"
+  exposureSetDefinition = "time",
+  binWidthDays = 1L
 )
 }
 \arguments{
@@ -34,10 +35,18 @@ on supported databases.}
 
 \item{exposureSetDefinition}{`"time"` (days on A) or `"fills"` (A era count).
 Default: `"time"`.}
+
+\item{binWidthDays}{(`integer(1)`) Bin width in days (≥ 1). The raw
+exposure-set value is floored to the nearest multiple of this value.
+`1` (the default) reproduces the exact-day design. `30` reduces the
+number of distinct sets and improves scalability; see
+[computeExposureSetsInR()] for details.}
 }
 \value{
 A [dplyr::tibble()] with columns `person_id` (character),
-  `exposure_set` (integer), `index_date` (Date), `is_switcher` (logical).
+  `exposure_set` (integer), `index_date` (Date), `is_switcher` (logical),
+  and `censor_date` (Date; `NA` for switchers and comparators who never
+  switch to B).
 }
 \description{
 Executes `GetExposureSets.sql` against a database cohort table and returns
@@ -61,8 +70,8 @@ es <- getDbExposureSets(
   connection             = conn,
   cohortDatabaseSchema   = "main",
   cohortTable            = "cohort",
-  targetCohortId         = 2L,  # B-starters (switchers)
-  comparatorPoolCohortId = 1L   # A-users (comparator pool)
+  targetCohortId         = 2L, # B-starters (switchers)
+  comparatorPoolCohortId = 1L # A-users (comparator pool)
 )
 DatabaseConnector::disconnect(conn)
 }

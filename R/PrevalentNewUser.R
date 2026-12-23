@@ -17,13 +17,12 @@
 #' @keywords internal
 "_PACKAGE"
 
-#' @import DatabaseConnector
-#' @import CohortMethod
+#' @importFrom DatabaseConnector connect disconnect executeSql querySql insertTable
 #' @import dplyr
 #' @import R6
 #' @importFrom Cyclops createPrior createControl convertToCyclopsData fitCyclopsModel
 #' @importFrom rlang .data
-#' @importFrom stats setNames predict
+#' @importFrom stats setNames coef
 #' @importFrom jsonlite toJSON fromJSON
 #' @importFrom withr with_seed
 NULL

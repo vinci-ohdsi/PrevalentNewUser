@@ -38,15 +38,24 @@ test_that("computeExposureSetsInR produces correct comparator rows for six-patie
 
   comparators <- result[!result$is_switcher, ]
 
-  # Persons 4-6 each appear in both set 120 and set 270 = 6 rows
-  expect_equal(nrow(comparators), 6L)
-  expect_setequal(comparators$person_id, c("4", "5", "6"))
+  # Person 3 (future switcher at set 270) is now a valid comparator in set 120
+  # only — their censor_date truncates follow-up at their own B start date.
+  # Persons 4-6 (never switch) each appear in both sets = 7 rows total.
+  expect_equal(nrow(comparators), 7L)
+  expect_setequal(comparators$person_id, c("3", "4", "5", "6"))
 
-  # Each comparator appears twice (once per set)
+  # Person 3 appears only in set 120, with censor_date = switch9m
+  p3rows <- comparators[comparators$person_id == "3", ]
+  expect_equal(nrow(p3rows), 1L)
+  expect_equal(p3rows$exposure_set, f$daysAt4m)
+  expect_equal(p3rows$censor_date, f$switch9m)
+
+  # Persons 4-6 each appear twice (once per set), with no censor_date
   for (pid in c("4", "5", "6")) {
     rows <- comparators[comparators$person_id == pid, ]
     expect_equal(nrow(rows), 2L, info = paste("person", pid))
     expect_setequal(rows$exposure_set, c(f$daysAt4m, f$daysAt9m))
+    expect_true(all(is.na(rows$censor_date)), info = paste("person", pid, "censor_date"))
   }
 
   # Comparator index dates are determined by their own A history, not calendar time
@@ -216,7 +225,7 @@ test_that("computeExposureSetsInR returns empty data frame when no switchers", {
     observationPeriod = f$observationPeriod
   )
   expect_equal(nrow(result), 0L)
-  expect_named(result, c("person_id", "exposure_set", "index_date", "is_switcher"))
+  expect_named(result, c("person_id", "exposure_set", "index_date", "is_switcher", "censor_date"))
 })
 
 test_that("computeExposureSetsInR errors on wrong exposureSetDefinition", {
@@ -425,6 +434,7 @@ test_that("getDbExposureSets matches computeExposureSetsInR on six-patient fixtu
   expect_equal(sqlNorm$exposure_set, rNorm$exposure_set)
   expect_equal(sqlNorm$index_date, rNorm$index_date)
   expect_equal(sqlNorm$is_switcher, rNorm$is_switcher)
+  expect_equal(sqlNorm$censor_date, rNorm$censor_date)
 })
 
 # ---- writeComparatorCohort: validation -------------------------------------
@@ -491,27 +501,215 @@ test_that("writeComparatorCohort writes correct rows for six-patient fixture", {
     comparatorCohortId   = 9999L
   )
 
-  # 3 comparators × 2 sets = 6 rows
-  expect_equal(nWritten, 6L)
+  # Person 3 (comparator in set 120 only) + persons 4-6 (each in both sets) = 7 rows
+  expect_equal(nWritten, 7L)
 
   written <- DatabaseConnector::querySql(
     conn,
-    "SELECT cohort_definition_id, subject_id, cohort_start_date
+    "SELECT cohort_definition_id, subject_id, cohort_start_date, cohort_end_date
      FROM main.cohort
      WHERE cohort_definition_id = 9999
      ORDER BY subject_id, cohort_start_date;",
     snakeCaseToCamelCase = FALSE
   )
 
-  expect_equal(nrow(written), 6L)
+  expect_equal(nrow(written), 7L)
   expect_true(all(written$COHORT_DEFINITION_ID == 9999L))
-  # Persons 4, 5, 6 — each appearing twice
-  expect_setequal(written$SUBJECT_ID, c(4L, 4L, 5L, 5L, 6L, 6L))
+  # Persons 3 (once), 4, 5, 6 (each twice)
+  expect_setequal(written$SUBJECT_ID, c(3L, 4L, 4L, 5L, 5L, 6L, 6L))
+  # Person 3's cohort_end_date must equal switch9m (their censor_date)
+  p3row <- written[written$SUBJECT_ID == 3L, ]
+  expect_equal(as.Date(p3row$COHORT_END_DATE), f$switch9m)
   # Index dates are the two switcher dates
   expect_setequal(
     unique(as.Date(written$COHORT_START_DATE)),
     c(f$switch4m, f$switch9m)
   )
+})
+
+# ---- Future-switcher censor_date test ----------------------------------------
+
+test_that("computeExposureSetsInR: future-switcher is comparator before but not at switch date", {
+  # Person 1 starts A on day 0, A era spans days 0 to 2022-12-31, switches to
+  # B on day 548. Three other switchers create sets 120, 547, and 548 by having
+  # exactly that many days of A before they switch.
+  #
+  # Expected behaviour for person 1 as comparator:
+  #   set 120: index day 120 < bStart day 548 → valid, censor_date = bStart
+  #   set 547: index day 547 < bStart day 548 → valid
+  #   set 548: index day 548 == bStart        → excluded
+  aStart <- as.Date("2020-01-01")
+  bStart <- aStart + 548L
+
+  treatmentA <- data.frame(
+    cohort_definition_id = 1L,
+    subject_id           = c(1L, 2L, 3L, 4L),
+    cohort_start_date    = rep(aStart, 4L),
+    cohort_end_date      = c(
+      as.Date("2022-12-31"),  # person 1 stays on A
+      aStart + 119L,          # person 2: 120 days on A, then switches
+      aStart + 546L,          # person 3: 547 days on A, then switches
+      aStart + 547L           # person 4: 548 days on A, then switches
+    ),
+    stringsAsFactors = FALSE
+  )
+  treatmentB <- data.frame(
+    cohort_definition_id = 2L,
+    subject_id           = c(1L, 2L, 3L, 4L),
+    cohort_start_date    = c(bStart, aStart + 120L, aStart + 547L, aStart + 548L),
+    cohort_end_date      = rep(as.Date("2022-12-31"), 4L),
+    stringsAsFactors     = FALSE
+  )
+  observationPeriod <- data.frame(
+    person_id                     = c(1L, 2L, 3L, 4L),
+    observation_period_start_date = rep(as.Date("2019-01-01"), 4L),
+    observation_period_end_date   = rep(as.Date("2022-12-31"), 4L),
+    stringsAsFactors              = FALSE
+  )
+
+  result <- computeExposureSetsInR(treatmentA, treatmentB, observationPeriod)
+
+  comp1 <- result[!result$is_switcher & result$person_id == "1", ]
+
+  # Person 1 is a valid comparator in set 120 and set 547 (index < bStart)
+  expect_true(any(comp1$exposure_set == 120L))
+  expect_true(any(comp1$exposure_set == 547L))
+
+  set120row <- comp1[comp1$exposure_set == 120L, ]
+  expect_equal(set120row$censor_date, bStart)
+
+  # Person 1 must NOT be a comparator in set 548 (index date == bStart)
+  expect_false(any(comp1$exposure_set == 548L))
+})
+
+# ---- Era-boundary comparator exclusion (Step 4.5) --------------------------
+
+test_that("computeExposureSetsInR: comparator whose era exactly spans set E is excluded", {
+  # Comparator (person 2) has a single A era that is exactly 120 days long.
+  # Their index date for set 120 would fall on era_end + 1 (they are off A
+  # that day), so they must NOT appear as a comparator in set 120.
+  # The R reference handles this via the onA check.
+  aStart <- as.Date("2020-01-01")
+  bStart <- aStart + 120L  # switcher has exactly 120 days on A
+
+  treatmentA <- data.frame(
+    cohort_definition_id = 1L,
+    subject_id           = c(1L, 2L),
+    cohort_start_date    = c(aStart, aStart),
+    cohort_end_date      = c(as.Date("2022-12-31"), aStart + 119L),
+    stringsAsFactors = FALSE
+  )
+  treatmentB <- data.frame(
+    cohort_definition_id = 2L,
+    subject_id           = 1L,
+    cohort_start_date    = bStart,
+    cohort_end_date      = as.Date("2022-12-31"),
+    stringsAsFactors     = FALSE
+  )
+  observationPeriod <- data.frame(
+    person_id                     = c(1L, 2L),
+    observation_period_start_date = rep(as.Date("2019-01-01"), 2L),
+    observation_period_end_date   = rep(as.Date("2022-12-31"), 2L),
+    stringsAsFactors              = FALSE
+  )
+
+  result <- computeExposureSetsInR(treatmentA, treatmentB, observationPeriod)
+  comp2 <- result[!result$is_switcher & result$person_id == "2", ]
+  expect_equal(nrow(comp2), 0L)
+})
+
+test_that("getDbExposureSets: era-boundary comparator excluded; SQL and R reference agree", {
+  skip_if(!eunomiaAvailable(), "Eunomia not installed")
+
+  aStart <- as.Date("2020-01-01")
+  bStart <- aStart + 120L
+
+  treatmentA <- data.frame(
+    cohort_definition_id = 1L,
+    subject_id           = c(1L, 2L),
+    cohort_start_date    = c(aStart, aStart),
+    cohort_end_date      = c(as.Date("2022-12-31"), aStart + 119L),
+    stringsAsFactors = FALSE
+  )
+  treatmentB <- data.frame(
+    cohort_definition_id = 2L,
+    subject_id           = 1L,
+    cohort_start_date    = bStart,
+    cohort_end_date      = as.Date("2022-12-31"),
+    stringsAsFactors     = FALSE
+  )
+  observationPeriod <- data.frame(
+    person_id                     = c(1L, 2L),
+    observation_period_start_date = rep(as.Date("2019-01-01"), 2L),
+    observation_period_end_date   = rep(as.Date("2022-12-31"), 2L),
+    stringsAsFactors              = FALSE
+  )
+
+  conn <- DatabaseConnector::connect(Eunomia::getEunomiaConnectionDetails())
+  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+
+  DatabaseConnector::insertTable(
+    connection = conn, tableName = "main.cohort",
+    data = rbind(treatmentA, treatmentB),
+    createTable = TRUE, dropTableIfExists = TRUE
+  )
+
+  sqlResult <- getDbExposureSets(
+    connection = conn, cohortDatabaseSchema = "main", cohortTable = "cohort",
+    targetCohortId = 2L, comparatorPoolCohortId = 1L
+  )
+
+  rResult <- computeExposureSetsInR(treatmentA, treatmentB, observationPeriod)
+
+  comp2_sql <- sqlResult[!sqlResult$is_switcher & sqlResult$person_id == "2", ]
+  comp2_r   <- rResult[!rResult$is_switcher & rResult$person_id == "2", ]
+  expect_equal(nrow(comp2_sql), 0L)
+  expect_equal(nrow(comp2_r), 0L)
+})
+
+# ---- Person ID overflow (Step 4.6) -----------------------------------------
+
+test_that("writeComparatorCohort does not overflow person_id > 2^31", {
+  skip_if(!eunomiaAvailable(), "Eunomia not installed")
+
+  conn <- DatabaseConnector::connect(Eunomia::getEunomiaConnectionDetails())
+  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+
+  # Create cohort table with BIGINT subject_id so the large ID survives storage
+  DatabaseConnector::executeSql(
+    conn,
+    "DROP TABLE IF EXISTS main.cohort;
+     CREATE TABLE main.cohort (
+       cohort_definition_id INTEGER,
+       subject_id           BIGINT,
+       cohort_start_date    DATE,
+       cohort_end_date      DATE
+     );",
+    progressBar = FALSE, reportOverallTime = FALSE
+  )
+
+  bigId <- "3000000000"
+  exposureSets <- data.frame(
+    person_id    = bigId,
+    exposure_set = 120L,
+    index_date   = as.Date("2020-05-01"),
+    is_switcher  = FALSE,
+    censor_date  = as.Date(NA_character_),
+    stringsAsFactors = FALSE
+  )
+
+  suppressMessages(
+    writeComparatorCohort(conn, "main", "cohort", exposureSets, 9999L)
+  )
+
+  written <- DatabaseConnector::querySql(
+    conn,
+    "SELECT subject_id FROM main.cohort WHERE cohort_definition_id = 9999;",
+    snakeCaseToCamelCase = FALSE
+  )
+  expect_equal(nrow(written), 1L)
+  expect_false(is.na(written$SUBJECT_ID))
+  expect_equal(as.numeric(written$SUBJECT_ID), as.numeric(bigId))
 })
 
 test_that("writeComparatorCohort is idempotent (no duplicates on rerun)", {
@@ -540,5 +738,126 @@ test_that("writeComparatorCohort is idempotent (no duplicates on rerun)", {
     "SELECT COUNT(*) AS n FROM main.cohort WHERE cohort_definition_id = 9999;",
     snakeCaseToCamelCase = FALSE
   )
-  expect_equal(count$N, 6L)
+  expect_equal(count$N, 7L)
+})
+
+# ---- Exposure-set binning (Step 5.1) ----------------------------------------
+
+test_that("computeExposureSetsInR bins exposure sets with binWidthDays = 30", {
+  # Switcher has 50 raw days on A → bin 30 (floor(50/30)*30 = 30).
+  # Comparator (person 2) has a long era; their index date for set 30 is
+  # aStart + 30 (the day they reach the bin lower bound).
+  aStart <- as.Date("2020-01-01")
+  bStart <- aStart + 50L
+
+  treatmentA <- data.frame(
+    cohort_definition_id = 1L,
+    subject_id           = c(1L, 2L),
+    cohort_start_date    = c(aStart, aStart),
+    cohort_end_date      = c(aStart + 49L, as.Date("2022-12-31")),
+    stringsAsFactors     = FALSE
+  )
+  treatmentB <- data.frame(
+    cohort_definition_id = 2L,
+    subject_id           = 1L,
+    cohort_start_date    = bStart,
+    cohort_end_date      = as.Date("2022-12-31"),
+    stringsAsFactors     = FALSE
+  )
+  observationPeriod <- data.frame(
+    person_id                     = c(1L, 2L),
+    observation_period_start_date = rep(as.Date("2019-01-01"), 2L),
+    observation_period_end_date   = rep(as.Date("2022-12-31"), 2L),
+    stringsAsFactors              = FALSE
+  )
+
+  result <- computeExposureSetsInR(
+    treatmentA, treatmentB, observationPeriod,
+    binWidthDays = 30L
+  )
+
+  sw <- result[result$is_switcher, ]
+  expect_equal(sw$exposure_set, 30L)   # 50 raw → bin 30
+  expect_equal(sw$index_date, bStart)
+
+  # Person 1 (future switcher, A era ends day 49) is also a valid comparator
+  # in set 30 (day 30 < bStart day 50); they carry censor_date = bStart.
+  # Person 2 (never switches) is a comparator with no censor_date.
+  comp <- result[!result$is_switcher, ]
+  expect_equal(nrow(comp), 2L)
+  expect_true(all(comp$exposure_set == 30L))
+  expect_true(all(comp$index_date == aStart + 30L))  # indexed at bin lower bound
+
+  expect_equal(comp[comp$person_id == "1", ]$censor_date, bStart)
+  expect_true(is.na(comp[comp$person_id == "2", ]$censor_date))
+})
+
+test_that("computeExposureSetsInR with binWidthDays = 1 reproduces default (exact-day)", {
+  f <- makeSixPatientFixture()
+
+  result_default <- computeExposureSetsInR(
+    f$treatmentA, f$treatmentB, f$observationPeriod
+  )
+  result_bin1 <- computeExposureSetsInR(
+    f$treatmentA, f$treatmentB, f$observationPeriod,
+    binWidthDays = 1L
+  )
+
+  expect_equal(result_default, result_bin1)
+})
+
+test_that("getDbExposureSets SQL and R reference agree with binWidthDays = 30", {
+  skip_if(!eunomiaAvailable(), "Eunomia not installed")
+
+  aStart <- as.Date("2020-01-01")
+  bStart <- aStart + 50L
+
+  treatmentA <- data.frame(
+    cohort_definition_id = 1L,
+    subject_id           = c(1L, 2L),
+    cohort_start_date    = c(aStart, aStart),
+    cohort_end_date      = c(aStart + 49L, as.Date("2022-12-31")),
+    stringsAsFactors     = FALSE
+  )
+  treatmentB <- data.frame(
+    cohort_definition_id = 2L,
+    subject_id           = 1L,
+    cohort_start_date    = bStart,
+    cohort_end_date      = as.Date("2022-12-31"),
+    stringsAsFactors     = FALSE
+  )
+  observationPeriod <- data.frame(
+    person_id                     = c(1L, 2L),
+    observation_period_start_date = rep(as.Date("2019-01-01"), 2L),
+    observation_period_end_date   = rep(as.Date("2022-12-31"), 2L),
+    stringsAsFactors              = FALSE
+  )
+
+  conn <- DatabaseConnector::connect(Eunomia::getEunomiaConnectionDetails())
+  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+
+  DatabaseConnector::insertTable(
+    connection = conn, tableName = "main.cohort",
+    data = rbind(treatmentA, treatmentB),
+    createTable = TRUE, dropTableIfExists = TRUE
+  )
+
+  sqlResult <- getDbExposureSets(
+    connection = conn, cohortDatabaseSchema = "main", cohortTable = "cohort",
+    targetCohortId = 2L, comparatorPoolCohortId = 1L,
+    binWidthDays = 30L
+  )
+  rResult <- computeExposureSetsInR(
+    treatmentA, treatmentB, observationPeriod,
+    binWidthDays = 30L
+  )
+
+  norm <- function(df) df[order(df$person_id, df$exposure_set), ]
+  sqlNorm <- norm(as.data.frame(sqlResult))
+  rNorm   <- norm(rResult)
+
+  expect_equal(nrow(sqlNorm), nrow(rNorm))
+  expect_equal(sqlNorm$exposure_set, rNorm$exposure_set)
+  expect_equal(sqlNorm$index_date,   rNorm$index_date)
+  expect_equal(sqlNorm$is_switcher,  rNorm$is_switcher)
 })

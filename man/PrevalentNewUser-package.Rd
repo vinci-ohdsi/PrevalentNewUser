@@ -6,14 +6,14 @@
 \alias{PrevalentNewUser-package}
 \title{PrevalentNewUser: Prevalent New-User Cohort Design for OMOP CDM Data}
 \description{
-Implements the prevalent new-user (PNU) cohort design (Suissa et al. 2017 \doi{10.1002/pds.4117}) for data in the OMOP Common Data Model. Builds time-conditional exposure-set risk sets and fits a time-conditional propensity score (TCPS) via conditional logistic regression. Downstream estimation (matching, balance, outcome models, export) is delegated to CohortMethod.
+Implements the prevalent new-user (PNU) cohort design (Suissa et al. 2017 \doi{10.1002/pds.4117}) for data in the 'OMOP' Common Data Model. Builds time-conditional exposure-set risk sets and fits a time-conditional propensity score (TCPS) via conditional logistic regression. Downstream estimation (matching, balance, outcome models, export) is delegated to 'CohortMethod'.
 }
 \seealso{
 Useful links:
 \itemize{
-  \item \url{https://ob325.github.io/PrevalentNewUser}
-  \item \url{https://github.com/ob325/PrevalentNewUser}
-  \item Report bugs at \url{https://github.com/ob325/PrevalentNewUser/issues}
+  \item \url{https://vinci-ohdsi.github.io/PrevalentNewUser}
+  \item \url{https://github.com/vinci-ohdsi/PrevalentNewUser}
+  \item Report bugs at \url{https://github.com/vinci-ohdsi/PrevalentNewUser/issues}
 }
 
 }

@@ -45,7 +45,7 @@ Specifies all parameters for [fitTcps()], which fits a conditional logistic
 regression (CLR) stratified by exposure set.
 }
 \examples{
-\dontrun{
+\donttest{
 # Default settings (Laplace prior with cross-validation)
 tcpsArgs <- createTcpsArgs()
 

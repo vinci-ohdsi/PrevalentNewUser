@@ -1,35 +1,23 @@
 # PrevalentNewUser 0.0.1
 
-Initial release implementing the prevalent new-user (PNU) cohort design for OMOP CDM data.
+Initial release implementing the prevalent new-user (PNU) cohort design
+(Suissa et al. 2017) for data in the OMOP Common Data Model.
+Estimation (matching, balance, outcome models) is delegated to 'CohortMethod'.
 
 ## New functions
 
-**Data**
+**Exposure sets**
 
-- `createPnuCohortArgs()` — specify target, comparator, and outcome cohort IDs
-- `getDbPnuData()` — pull cohorts, covariates, and exposure sets from a CDM database
-- `loadPnuData()` / `savePnuData()` — persist `PnuData` objects to disk
+- `getDbExposureSets()` — compute time-conditional exposure-set risk sets from
+  a CDM cohort table; returns a tibble with one row per (person, exposure-set)
+  pair for switchers and eligible comparators.
+- `writeComparatorCohort()` — insert PNU-derived comparator rows into the cohort
+  table so that `CohortMethod::getDbCohortMethodData()` can load them.
 
-**Simulation**
+**Time-conditional propensity score**
 
-- `createSimulationArgs()` / `simulatePnuData()` — generate synthetic PNU data with a known true effect for testing and method development
-
-**Pipeline**
-
-- `createStudyPopulationArgs()` / `createStudyPopulation()` — apply eligibility criteria and define risk windows
-- `createTcpsArgs()` / `fitTcps()` — estimate time-conditional propensity scores by conditional logistic regression (Cyclops)
-- `createMatchingArgs()` / `matchOnTcps()` — nearest-neighbour matching within exposure sets
-- `createCovariateBalanceArgs()` / `computeCovariateBalance()` — standardised mean differences before and after matching
-- `createOutcomeModelArgs()` / `fitOutcomeModel()` — stratified Cox proportional-hazards model
-- `createBootstrapArgs()` / `bootstrapCi()` — stratum-resampling bootstrap confidence interval
-
-**Orchestration & calibration**
-
-- `createPnuAnalysisArgs()` / `runPnuAnalyses()` — top-level orchestrator for multi-analysis studies
-- `calibrateEstimates()` — empirical calibration of p-values and confidence intervals using negative controls
-
-**Results**
-
-- `createResultsDataModel()` — create results tables in a database
-- `uploadResults()` — upload analysis results to the results tables
-- `exportToCsv()` — export results as flat CSV files for Strategus / Shiny aggregation
+- `createTcpsArgs()` — specify prior, control, and covariate-filter parameters
+  for TCPS fitting.
+- `fitTcps()` — fit a Cyclops conditional logistic regression stratified by
+  exposure set; returns the population data frame with added `propensityScore`
+  and `exposureSet` columns, ready for `CohortMethod::matchOnPs()`.

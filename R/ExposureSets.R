@@ -20,9 +20,13 @@
 # A eras that start on or after `beforeDate` are ignored; eras that extend
 # past `beforeDate` are truncated.
 .daysOnABeforeDate <- function(aEras, beforeDate) {
-  if (nrow(aEras) == 0L) return(0L)
+  if (nrow(aEras) == 0L) {
+    return(0L)
+  }
   aEras <- aEras[aEras$cohort_start_date < beforeDate, , drop = FALSE]
-  if (nrow(aEras) == 0L) return(0L)
+  if (nrow(aEras) == 0L) {
+    return(0L)
+  }
   effectiveEnd <- pmin(aEras$cohort_end_date, beforeDate - 1L)
   as.integer(sum(as.integer(effectiveEnd - aEras$cohort_start_date + 1L)))
 }
@@ -35,7 +39,9 @@
 # Date on which cumulative days on A first equals `targetDays`.
 # Returns NA if the person's A history is too short.
 .findDateForDaysOnA <- function(aEras, targetDays) {
-  if (targetDays == 0L) return(as.Date(NA))
+  if (targetDays == 0L) {
+    return(as.Date(NA))
+  }
   aEras <- aEras[order(aEras$cohort_start_date), , drop = FALSE]
   cumDays <- 0L
   for (i in seq_len(nrow(aEras))) {
@@ -51,9 +57,13 @@
 # Date on which the `targetFills`-th treatment-A era begins.
 # Returns NA if the person has fewer than `targetFills` eras.
 .findDateForFillCount <- function(aEras, targetFills) {
-  if (targetFills == 0L) return(as.Date(NA))
+  if (targetFills == 0L) {
+    return(as.Date(NA))
+  }
   aEras <- aEras[order(aEras$cohort_start_date), , drop = FALSE]
-  if (nrow(aEras) < targetFills) return(as.Date(NA))
+  if (nrow(aEras) < targetFills) {
+    return(as.Date(NA))
+  }
   aEras$cohort_start_date[targetFills]
 }
 
@@ -91,6 +101,12 @@
 #'   `observation_period_end_date`.
 #' @param exposureSetDefinition `"time"` (days on A) or `"fills"` (number of
 #'   A eras started before the switch). Default: `"time"`.
+#' @param binWidthDays (`integer(1)`) Bin width in days. The raw exposure-set
+#'   value is floored to the nearest multiple:
+#'   `floor(E / binWidthDays) * binWidthDays`. `1` (the default) reproduces
+#'   the exact-day design from Suissa et al. `30` groups patients within the
+#'   same 30-day window, reducing the number of distinct sets and improving
+#'   scalability. For `exposureSetDefinition = "fills"`, leave this at `1`.
 #'
 #' @return A data frame with one row per (person, exposure-set) pair:
 #'   \describe{
@@ -98,13 +114,17 @@
 #'     \item{`exposure_set`}{Integer exposure-set identifier (0 = no prior A).}
 #'     \item{`index_date`}{Date index date for this row.}
 #'     \item{`is_switcher`}{Logical — `TRUE` for switchers, `FALSE` for comparators.}
+#'     \item{`censor_date`}{Date — for comparator rows, the person's earliest B
+#'       start date if they later switch (used to truncate follow-up); `NA` for
+#'       switcher rows and for comparators who never switch.}
 #'   }
 #'
 #' @keywords internal
 computeExposureSetsInR <- function(treatmentA,
                                    treatmentB,
                                    observationPeriod,
-                                   exposureSetDefinition = "time") {
+                                   exposureSetDefinition = "time",
+                                   binWidthDays = 1L) {
   checkmate::assertDataFrame(treatmentA,
     min.rows = 0,
     col.names = "named"
@@ -118,6 +138,7 @@ computeExposureSetsInR <- function(treatmentA,
     col.names = "named"
   )
   checkmate::assertChoice(exposureSetDefinition, c("time", "fills"))
+  checkmate::assertInt(binWidthDays, lower = 1L)
   checkmate::assertNames(names(treatmentA),
     must.include = c("subject_id", "cohort_start_date", "cohort_end_date")
   )
@@ -145,12 +166,14 @@ computeExposureSetsInR <- function(treatmentA,
     } else {
       .fillsOnABeforeDate(aEras, bStart)
     }
+    exposureSet <- as.integer((exposureSet %/% binWidthDays) * binWidthDays)
 
     data.frame(
       person_id = as.character(pid),
       exposure_set = as.integer(exposureSet),
       index_date = bStart,
       is_switcher = TRUE,
+      censor_date = as.Date(NA_character_),
       stringsAsFactors = FALSE
     )
   })
@@ -160,6 +183,7 @@ computeExposureSetsInR <- function(treatmentA,
       exposure_set = integer(0),
       index_date = as.Date(character(0)),
       is_switcher = logical(0),
+      censor_date = as.Date(character(0)),
       stringsAsFactors = FALSE
     ))
   }
@@ -172,7 +196,23 @@ computeExposureSetsInR <- function(treatmentA,
   # For E = 0 there is no A history to index on, so the comparator pool for
   # set 0 is structurally empty. Only sets > 0 are processed here.
   uniqueSets <- sort(unique(switcherData$exposure_set[switcherData$exposure_set > 0L]))
-  comparatorIds <- setdiff(treatmentA$subject_id, switcherIds)
+
+  # Include ALL A-users as potential comparators; future switchers are filtered
+  # per-set below using their earliest B start date, which avoids conditioning
+  # on future treatment (the bias the PNU design exists to prevent).
+  comparatorIds <- unique(treatmentA$subject_id)
+
+  # Earliest B start date per switcher (used for per-set censoring check)
+  bStartByPid <- if (length(switcherIds) > 0L) {
+    bRaw <- tapply(
+      as.integer(treatmentB$cohort_start_date),
+      as.character(treatmentB$subject_id),
+      min
+    )
+    as.Date(bRaw, origin = "1970-01-01")
+  } else {
+    structure(as.Date(character(0)), names = character(0))
+  }
 
   comparatorRows <- list()
   for (pid in comparatorIds) {
@@ -180,6 +220,10 @@ computeExposureSetsInR <- function(treatmentA,
     aEras <- aEras[order(aEras$cohort_start_date), , drop = FALSE]
 
     obs <- observationPeriod[observationPeriod$person_id == pid, , drop = FALSE]
+
+    pidChar <- as.character(pid)
+    idx <- match(pidChar, names(bStartByPid))
+    bStart <- if (!is.na(idx)) bStartByPid[[idx]] else as.Date(NA_character_)
 
     for (E in uniqueSets) {
       indexDate <- if (exposureSetDefinition == "time") {
@@ -189,6 +233,11 @@ computeExposureSetsInR <- function(treatmentA,
       }
 
       if (is.na(indexDate)) next
+
+      # Exclude if the person has already switched to B by their index date.
+      # Using strict < so a person who switches exactly on their index date is
+      # excluded (they are the switcher, not a comparator, at that moment).
+      if (!is.na(bStart) && indexDate >= bStart) next
 
       # Must still be on treatment A at index date
       onA <- any(
@@ -210,6 +259,7 @@ computeExposureSetsInR <- function(treatmentA,
         exposure_set = as.integer(E),
         index_date = indexDate,
         is_switcher = FALSE,
+        censor_date = bStart,
         stringsAsFactors = FALSE
       )
     }
@@ -251,9 +301,16 @@ computeExposureSetsInR <- function(treatmentA,
 #'   on supported databases.
 #' @param exposureSetDefinition `"time"` (days on A) or `"fills"` (A era count).
 #'   Default: `"time"`.
+#' @param binWidthDays (`integer(1)`) Bin width in days (≥ 1). The raw
+#'   exposure-set value is floored to the nearest multiple of this value.
+#'   `1` (the default) reproduces the exact-day design. `30` reduces the
+#'   number of distinct sets and improves scalability; see
+#'   [computeExposureSetsInR()] for details.
 #'
 #' @return A [dplyr::tibble()] with columns `person_id` (character),
-#'   `exposure_set` (integer), `index_date` (Date), `is_switcher` (logical).
+#'   `exposure_set` (integer), `index_date` (Date), `is_switcher` (logical),
+#'   and `censor_date` (Date; `NA` for switchers and comparators who never
+#'   switch to B).
 #'
 #' @details
 #' Observation-period eligibility is **not** checked here; that filter is
@@ -275,20 +332,21 @@ computeExposureSetsInR <- function(treatmentA,
 #'   connection             = conn,
 #'   cohortDatabaseSchema   = "main",
 #'   cohortTable            = "cohort",
-#'   targetCohortId         = 2L,  # B-starters (switchers)
-#'   comparatorPoolCohortId = 1L   # A-users (comparator pool)
+#'   targetCohortId         = 2L, # B-starters (switchers)
+#'   comparatorPoolCohortId = 1L # A-users (comparator pool)
 #' )
 #' DatabaseConnector::disconnect(conn)
 #' }
 #'
 #' @export
 getDbExposureSets <- function(connection,
-                               cohortDatabaseSchema,
-                               cohortTable,
-                               targetCohortId,
-                               comparatorPoolCohortId,
-                               tempEmulationSchema = NULL,
-                               exposureSetDefinition = "time") {
+                              cohortDatabaseSchema,
+                              cohortTable,
+                              targetCohortId,
+                              comparatorPoolCohortId,
+                              tempEmulationSchema = NULL,
+                              exposureSetDefinition = "time",
+                              binWidthDays = 1L) {
   errorMessages <- checkmate::makeAssertCollection()
   checkmate::assertClass(connection, "DatabaseConnectorConnection", add = errorMessages)
   checkmate::assertCharacter(cohortDatabaseSchema, len = 1, add = errorMessages)
@@ -297,6 +355,7 @@ getDbExposureSets <- function(connection,
   checkmate::assertInt(comparatorPoolCohortId, lower = 1, add = errorMessages)
   checkmate::assertCharacter(tempEmulationSchema, len = 1, null.ok = TRUE, add = errorMessages)
   checkmate::assertChoice(exposureSetDefinition, c("time", "fills"), add = errorMessages)
+  checkmate::assertInt(binWidthDays, lower = 1L, add = errorMessages)
   checkmate::reportAssertions(collection = errorMessages)
 
   ParallelLogger::logInfo("Computing exposure sets on database")
@@ -308,8 +367,10 @@ getDbExposureSets <- function(connection,
       dbms = connection@dbms,
       tempEmulationSchema = tempEmulationSchema
     ) |>
-      DatabaseConnector::executeSql(connection = connection, progressBar = FALSE,
-                                    reportOverallTime = FALSE),
+      DatabaseConnector::executeSql(
+        connection = connection, progressBar = FALSE,
+        reportOverallTime = FALSE
+      ),
     add = TRUE
   )
 
@@ -322,15 +383,18 @@ getDbExposureSets <- function(connection,
     cohort_table = cohortTable,
     target_cohort_id = targetCohortId,
     comparator_pool_cohort_id = comparatorPoolCohortId,
-    exposure_set_definition = exposureSetDefinition
+    exposure_set_definition = exposureSetDefinition,
+    bin_width_days = binWidthDays
   )
-  DatabaseConnector::executeSql(connection, sql, progressBar = FALSE,
-                                reportOverallTime = FALSE)
+  DatabaseConnector::executeSql(connection, sql,
+    progressBar = FALSE,
+    reportOverallTime = FALSE
+  )
 
   result <- DatabaseConnector::querySql(
     connection,
     sql = SqlRender::translate(
-      "SELECT person_id, exposure_set, index_date, is_switcher
+      "SELECT person_id, exposure_set, index_date, is_switcher, censor_date
        FROM #exposure_sets
        ORDER BY person_id, exposure_set;",
       targetDialect = connection@dbms,
@@ -344,7 +408,8 @@ getDbExposureSets <- function(connection,
     person_id    = as.character(result$PERSON_ID),
     exposure_set = as.integer(result$EXPOSURE_SET),
     index_date   = as.Date(result$INDEX_DATE),
-    is_switcher  = as.logical(result$IS_SWITCHER)
+    is_switcher  = as.logical(result$IS_SWITCHER),
+    censor_date  = as.Date(result$CENSOR_DATE)
   )
 }
 
@@ -369,10 +434,15 @@ getDbExposureSets <- function(connection,
 #' repeatedly.
 #'
 #' @details
-#' `cohort_end_date` is set to `index_date + 36500` days (~100 years) as an
-#' open-ended placeholder. CohortMethod censors follow-up at the CDM observation
-#' period end date when building the study population, so this placeholder does
-#' not inflate follow-up time.
+#' When `exposureSets` contains a `censor_date` column (produced by
+#' [getDbExposureSets()]), `cohort_end_date` is set to `censor_date` for rows
+#' where it is non-`NA` (i.e. the comparator later switched to B). This
+#' truncates the comparator's follow-up at their own switch date, preventing
+#' an immortal-time artefact. For rows with no `censor_date` or where it is
+#' `NA`, `cohort_end_date` defaults to `index_date + 36500` days (~100 years)
+#' as an open-ended placeholder. CohortMethod censors follow-up at the CDM
+#' observation period end date when building the study population, so the
+#' placeholder does not inflate follow-up time.
 #'
 #' @param connection A `DatabaseConnector` connection object.
 #' @param cohortDatabaseSchema Schema name that contains `cohortTable`.
@@ -413,11 +483,11 @@ getDbExposureSets <- function(connection,
 #'
 #' @export
 writeComparatorCohort <- function(connection,
-                                   cohortDatabaseSchema,
-                                   cohortTable,
-                                   exposureSets,
-                                   comparatorCohortId,
-                                   tempEmulationSchema = NULL) {
+                                  cohortDatabaseSchema,
+                                  cohortTable,
+                                  exposureSets,
+                                  comparatorCohortId,
+                                  tempEmulationSchema = NULL) {
   errorMessages <- checkmate::makeAssertCollection()
   checkmate::assertClass(connection, "DatabaseConnectorConnection", add = errorMessages)
   checkmate::assertCharacter(cohortDatabaseSchema, len = 1, add = errorMessages)
@@ -439,11 +509,21 @@ writeComparatorCohort <- function(connection,
     return(invisible(0L))
   }
 
+  cohortEndDate <- as.Date(comparators$index_date) + 36500L
+  if ("censor_date" %in% names(comparators)) {
+    hasCensor <- !is.na(comparators$censor_date)
+    cohortEndDate[hasCensor] <- as.Date(comparators$censor_date[hasCensor])
+  }
+
+  # numeric (64-bit IEEE double) is exact for integers up to 2^53 and avoids
+  # the silent NA overflow that as.integer() produces for IDs > 2,147,483,647.
+  # DatabaseConnector maps numeric to FLOAT/DOUBLE; for BIGINT columns the
+  # value is preserved without truncation.
   cohortRows <- data.frame(
     cohort_definition_id = as.integer(comparatorCohortId),
-    subject_id           = as.integer(comparators$person_id),
+    subject_id           = as.numeric(comparators$person_id),
     cohort_start_date    = as.Date(comparators$index_date),
-    cohort_end_date      = as.Date(comparators$index_date) + 36500L,
+    cohort_end_date      = cohortEndDate,
     stringsAsFactors     = FALSE
   )
 
@@ -453,14 +533,15 @@ writeComparatorCohort <- function(connection,
       "DELETE FROM @cohort_database_schema.@cohort_table
        WHERE cohort_definition_id = @comparator_cohort_id;",
       cohort_database_schema = cohortDatabaseSchema,
-      cohort_table           = cohortTable,
-      comparator_cohort_id   = comparatorCohortId
+      cohort_table = cohortTable,
+      comparator_cohort_id = comparatorCohortId
     ),
-    targetDialect       = connection@dbms,
+    targetDialect = connection@dbms,
     tempEmulationSchema = tempEmulationSchema
   )
   DatabaseConnector::executeSql(connection, deleteSql,
-                                progressBar = FALSE, reportOverallTime = FALSE)
+    progressBar = FALSE, reportOverallTime = FALSE
+  )
 
   DatabaseConnector::insertTable(
     connection        = connection,

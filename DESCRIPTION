@@ -9,19 +9,18 @@ Authors@R: c(
     person("Observational Health Data Science and Informatics", role = c("cph"))
   )
 Description: Implements the prevalent new-user (PNU) cohort design
-    (Suissa et al. 2017 <doi:10.1002/pds.4117>) for data in the OMOP Common
+    (Suissa et al. 2017 <doi:10.1002/pds.4117>) for data in the 'OMOP' Common
     Data Model. Builds time-conditional exposure-set risk sets and fits a
     time-conditional propensity score (TCPS) via conditional logistic
     regression. Downstream estimation (matching, balance, outcome models,
-    export) is delegated to CohortMethod.
+    export) is delegated to 'CohortMethod'.
 License: Apache License 2.0
-URL: https://ob325.github.io/PrevalentNewUser, https://github.com/ob325/PrevalentNewUser
-BugReports: https://github.com/ob325/PrevalentNewUser/issues
+URL: https://vinci-ohdsi.github.io/PrevalentNewUser, https://github.com/vinci-ohdsi/PrevalentNewUser
+BugReports: https://github.com/vinci-ohdsi/PrevalentNewUser/issues
 Depends:
-    R (>= 4.2.0),
-    DatabaseConnector (>= 6.0.0)
+    R (>= 4.2.0)
 Imports:
-    CohortMethod,
+    DatabaseConnector (>= 6.0.0),
     Cyclops (>= 3.3.0),
     SqlRender (>= 1.16.0),
     ParallelLogger (>= 3.2.0),
@@ -32,6 +31,10 @@ Imports:
     rlang (>= 1.0.0),
     withr (>= 2.5.0)
 Suggests:
+    CohortMethod (>= 6.0.0),
+    Capr,
+    CohortGenerator,
+    FeatureExtraction,
     Andromeda,
     Eunomia,
     testthat (>= 3.0.0),

@@ -49,10 +49,15 @@ deleted before the new rows are inserted, so the function is safe to call
 repeatedly.
 }
 \details{
-`cohort_end_date` is set to `index_date + 36500` days (~100 years) as an
-open-ended placeholder. CohortMethod censors follow-up at the CDM observation
-period end date when building the study population, so this placeholder does
-not inflate follow-up time.
+When `exposureSets` contains a `censor_date` column (produced by
+[getDbExposureSets()]), `cohort_end_date` is set to `censor_date` for rows
+where it is non-`NA` (i.e. the comparator later switched to B). This
+truncates the comparator's follow-up at their own switch date, preventing
+an immortal-time artefact. For rows with no `censor_date` or where it is
+`NA`, `cohort_end_date` defaults to `index_date + 36500` days (~100 years)
+as an open-ended placeholder. CohortMethod censors follow-up at the CDM
+observation period end date when building the study population, so the
+placeholder does not inflate follow-up time.
 }
 \examples{
 \dontrun{

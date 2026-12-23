@@ -4,8 +4,6 @@ export(createTcpsArgs)
 export(fitTcps)
 export(getDbExposureSets)
 export(writeComparatorCohort)
-import(CohortMethod)
-import(DatabaseConnector)
 import(R6)
 import(dplyr)
 importFrom(Cyclops,
@@ -14,13 +12,20 @@ importFrom(Cyclops,
   createPrior,
   fitCyclopsModel
 )
+importFrom(DatabaseConnector,
+  connect,
+  disconnect,
+  executeSql,
+  insertTable,
+  querySql
+)
 importFrom(jsonlite,
   fromJSON,
   toJSON
 )
 importFrom(rlang,.data)
 importFrom(stats,
-  predict,
+  coef,
   setNames
 )
 importFrom(withr,with_seed)
