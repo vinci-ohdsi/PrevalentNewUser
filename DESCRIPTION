@@ -32,9 +32,6 @@ Imports:
     withr (>= 2.5.0)
 Suggests:
     CohortMethod (>= 6.0.0),
-    Capr,
-    CohortGenerator,
-    FeatureExtraction,
     Andromeda,
     Eunomia,
     testthat (>= 3.0.0),
