@@ -17,6 +17,7 @@ Description: Implements the prevalent new-user (PNU) cohort design
 License: Apache License 2.0
 URL: https://vinci-ohdsi.github.io/PrevalentNewUser, https://github.com/vinci-ohdsi/PrevalentNewUser
 BugReports: https://github.com/vinci-ohdsi/PrevalentNewUser/issues
+Additional_repositories: https://ohdsi.github.io/drat
 Depends:
     R (>= 4.2.0)
 Imports:
