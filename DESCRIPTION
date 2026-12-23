@@ -2,9 +2,10 @@ Package: PrevalentNewUser
 Type: Package
 Title: Prevalent New-User Cohort Design for OMOP CDM Data
 Version: 0.0.1
-Date: 2026-10-27
+Date: 2026-12-23
 Authors@R: c(
-    person("Bill", "O'Brien", , "willjobrien@gmail.com", role = c("aut", "cre")),
+    person("William", "O'Brien", , "wobrien@its.jnj.com", role = c("aut", "cre")),
+    person("Marc", "Suchard", , "msuchard@ucla.edu", role = c("aut")),
     person("Observational Health Data Science and Informatics", role = c("cph"))
   )
 Description: Implements the prevalent new-user (PNU) cohort design
