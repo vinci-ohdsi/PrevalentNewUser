@@ -27,6 +27,7 @@ jobs:
         with:
           extra-packages: any::pkgdown, local::.
           needs: website
+          extra-repositories: https://ohdsi.github.io/drat
 
       - name: Configure git identity
         run: |
