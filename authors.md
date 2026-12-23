@@ -12,16 +12,16 @@
 ## Citation
 
 Source:
-[`DESCRIPTION`](https://github.com/ob325/PrevalentNewUser/blob/main/DESCRIPTION)
+[`DESCRIPTION`](https://github.com/vinci-ohdsi/PrevalentNewUser/blob/main/DESCRIPTION)
 
 O'Brien W, Suchard M (2026). *PrevalentNewUser: Prevalent New-User
 Cohort Design for OMOP CDM Data*. R package version 0.0.1,
-<https://ob325.github.io/PrevalentNewUser>.
+<https://vinci-ohdsi.github.io/PrevalentNewUser>.
 
     @Manual{,
       title = {PrevalentNewUser: Prevalent New-User Cohort Design for OMOP CDM Data},
       author = {William O'Brien and Marc Suchard},
       year = {2026},
       note = {R package version 0.0.1},
-      url = {https://ob325.github.io/PrevalentNewUser},
+      url = {https://vinci-ohdsi.github.io/PrevalentNewUser},
     }

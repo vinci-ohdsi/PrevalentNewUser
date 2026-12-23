@@ -7,11 +7,14 @@ joining \`population\` with \`exposureSets\` on (\`subjectId\`,
 
 The returned data frame is identical to \`population\` with an added
 \`propensityScore\` column (P(treatment = 1 \| covariates) in \\0, 1\\).
-It can be passed directly to \`CohortMethod::matchOnPs()\`.
+It can be passed directly to \`CohortMethod::matchOnPs()\` with
+\`stratificationColumns = "exposureSet"\` to enforce within-set
+matching.
 
-\`propensityScore\` is \`NA\` for persons whose (\`subjectId\`,
-\`cohortStartDate\`) combination is not found in \`exposureSets\`, and
-for persons removed by optional downsampling.
+Rows that cannot be assigned a propensity score (no matching entry in
+\`exposureSets\`, exposure set 0, or a degenerate CLR stratum) are
+removed from the returned data frame; a message reports how many were
+dropped and why.
 
 ## Usage
 
@@ -44,7 +47,11 @@ fitTcps(population, cohortMethodData, exposureSets, tcpsArgs)
 
 ## Value
 
-\`population\` with an additional \`propensityScore\` column.
+The input \`population\` with two columns added: \`propensityScore\`
+(numeric, in \\0, 1\\) and \`exposureSet\` (integer exposure-set
+identifier matching the \`exposure_set\` values in \`exposureSets\`).
+Rows for which a propensity score cannot be computed are removed before
+returning; a message reports how many rows were dropped and why.
 
 ## Details
 
@@ -72,7 +79,7 @@ scores. \*Pharmacoepidemiol Drug Saf\* 2017;26(4):459-468.
 if (FALSE) { # \dontrun{
 exposureSets <- getDbExposureSets(...)
 writeComparatorCohort(...)
-cmData    <- CohortMethod::getDbCohortMethodData(...)
+cmData <- CohortMethod::getDbCohortMethodData(...)
 population <- CohortMethod::createStudyPopulation(cmData, ...)
 population <- fitTcps(population, cmData, exposureSets, createTcpsArgs())
 population <- CohortMethod::matchOnPs(population, ...)

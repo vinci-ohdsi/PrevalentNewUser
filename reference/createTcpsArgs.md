@@ -67,7 +67,7 @@ scores. \*Pharmacoepidemiol Drug Saf\* 2017;26(4):459-468.
 ## Examples
 
 ``` r
-if (FALSE) { # \dontrun{
+# \donttest{
 # Default settings (Laplace prior with cross-validation)
 tcpsArgs <- createTcpsArgs()
 
@@ -76,5 +76,5 @@ tcpsArgs <- createTcpsArgs(
   prior   = Cyclops::createPrior("normal", variance = 0.1),
   control = Cyclops::createControl(noiseLevel = "silent")
 )
-} # }
+# }
 ```

@@ -27,7 +27,8 @@ computeExposureSetsInR(
   treatmentA,
   treatmentB,
   observationPeriod,
-  exposureSetDefinition = "time"
+  exposureSetDefinition = "time",
+  binWidthDays = 1L
 )
 ```
 
@@ -53,6 +54,16 @@ computeExposureSetsInR(
   \`"time"\` (days on A) or \`"fills"\` (number of A eras started before
   the switch). Default: \`"time"\`.
 
+- binWidthDays:
+
+  (\`integer(1)\`) Bin width in days. The raw exposure-set value is
+  floored to the nearest multiple: \`floor(E / binWidthDays) \*
+  binWidthDays\`. \`1\` (the default) reproduces the exact-day design
+  from Suissa et al. \`30\` groups patients within the same 30-day
+  window, reducing the number of distinct sets and improving
+  scalability. For \`exposureSetDefinition = "fills"\`, leave this at
+  \`1\`.
+
 ## Value
 
 A data frame with one row per (person, exposure-set) pair:
@@ -72,3 +83,9 @@ A data frame with one row per (person, exposure-set) pair:
 - \`is_switcher\`:
 
   Logical — \`TRUE\` for switchers, \`FALSE\` for comparators.
+
+- \`censor_date\`:
+
+  Date — for comparator rows, the person's earliest B start date if they
+  later switch (used to truncate follow-up); \`NA\` for switcher rows
+  and for comparators who never switch.
