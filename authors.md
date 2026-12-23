@@ -2,7 +2,9 @@
 
 ## Authors
 
-- **Bill O'Brien**. Author, maintainer.
+- **William O'Brien**. Author, maintainer.
+
+- **Marc Suchard**. Author.
 
 - **Observational Health Data Science and Informatics**. Copyright
   holder.
@@ -12,13 +14,13 @@
 Source:
 [`DESCRIPTION`](https://github.com/ob325/PrevalentNewUser/blob/main/DESCRIPTION)
 
-O'Brien B (2026). *PrevalentNewUser: Prevalent New-User Cohort Design
-for OMOP CDM Data*. R package version 0.0.1,
+O'Brien W, Suchard M (2026). *PrevalentNewUser: Prevalent New-User
+Cohort Design for OMOP CDM Data*. R package version 0.0.1,
 <https://ob325.github.io/PrevalentNewUser>.
 
     @Manual{,
       title = {PrevalentNewUser: Prevalent New-User Cohort Design for OMOP CDM Data},
-      author = {Bill O'Brien},
+      author = {William O'Brien and Marc Suchard},
       year = {2026},
       note = {R package version 0.0.1},
       url = {https://ob325.github.io/PrevalentNewUser},
