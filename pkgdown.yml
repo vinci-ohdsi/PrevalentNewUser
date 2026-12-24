@@ -3,7 +3,7 @@ pkgdown: 2.2.1
 pkgdown_sha: ~
 articles:
   UsingWithCohortMethod: UsingWithCohortMethod.html
-last_built: 2026-12-23T17:25Z
+last_built: 2026-12-24T04:25Z
 urls:
   reference: https://ob325.github.io/PrevalentNewUser/reference
   article: https://ob325.github.io/PrevalentNewUser/articles

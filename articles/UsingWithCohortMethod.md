@@ -102,6 +102,16 @@ than one year of prior observation) and `restrictToCommonPeriod = TRUE`
 (restricts to calendar dates where both cohorts contribute records) to
 confirm they suit your study.
 
+**`removeDuplicateSubjects = "keep all"` is required.** In the PNU
+design, future switchers appear in *both* cohorts: once as a comparator
+(indexed at the day they reached the same A-therapy duration as the
+matched switcher, before their own switch) and once as a switcher in the
+target cohort (indexed at their B start). CohortMethod’s default
+(`"keep first, truncate to second"`) retains only the earlier of the two
+rows; because comparator rows are indexed earlier, the default would
+silently discard nearly all switcher rows from the target arm. Setting
+`"keep all"` preserves both roles, which is correct for the PNU design.
+
 ``` r
 
 covariateSettings <- FeatureExtraction::createDefaultCovariateSettings(
@@ -116,8 +126,9 @@ cmData <- CohortMethod::getDbCohortMethodData(
   comparatorId      = 9999L,
   exposureTable     = cohortTable,
   getDbCohortMethodDataArgs = CohortMethod::createGetDbCohortMethodDataArgs(
-    covariateSettings = covariateSettings,
-    firstExposureOnly = FALSE
+    covariateSettings      = covariateSettings,
+    firstExposureOnly      = FALSE,
+    removeDuplicateSubjects = "keep all"
   )
 )
 ```
@@ -131,13 +142,22 @@ population <- CohortMethod::createStudyPopulation(
   outcomeId                 = 3L,
   createStudyPopulationArgs = CohortMethod::createCreateStudyPopulationArgs(
     riskWindowStart = 0L,
-    riskWindowEnd   = 365L,
-    endAnchor       = "cohort start"
+    riskWindowEnd   = 0L,
+    endAnchor       = "cohort end"
   )
 )
 
 nrow(population)
 ```
+
+`endAnchor = "cohort end"` with `riskWindowEnd = 0` causes CohortMethod
+to use each row’s `cohort_end_date` as the end of follow-up. For
+comparators who later switched to B,
+[`writeComparatorCohort()`](https://ob325.github.io/PrevalentNewUser/reference/writeComparatorCohort.md)
+sets `cohort_end_date` to the day before their switch, so their
+follow-up is capped there. This is the per-protocol approach: a future
+switcher contributes as a comparator only until the day before they
+switch, preventing their outcome from being counted in both arms.
 
 ## Step 5 — Fit the time-conditional propensity score
 
@@ -342,8 +362,9 @@ cmData <- CohortMethod::getDbCohortMethodData(
   outcomeIds        = 3L,
   exposureTable     = cohortTable,
   getDbCohortMethodDataArgs = CohortMethod::createGetDbCohortMethodDataArgs(
-    covariateSettings = covariateSettings,
-    firstExposureOnly = FALSE
+    covariateSettings       = covariateSettings,
+    firstExposureOnly       = FALSE,
+    removeDuplicateSubjects = "keep all"
   )
 )
 
@@ -353,8 +374,8 @@ population <- CohortMethod::createStudyPopulation(
   outcomeId                 = 3L,
   createStudyPopulationArgs = CohortMethod::createCreateStudyPopulationArgs(
     riskWindowStart = 0L,
-    riskWindowEnd   = 365L,
-    endAnchor       = "cohort start"
+    riskWindowEnd   = 0L,
+    endAnchor       = "cohort end"
   )
 )
 

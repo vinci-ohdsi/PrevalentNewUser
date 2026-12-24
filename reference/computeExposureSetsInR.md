@@ -61,8 +61,10 @@ computeExposureSetsInR(
   binWidthDays\`. \`1\` (the default) reproduces the exact-day design
   from Suissa et al. \`30\` groups patients within the same 30-day
   window, reducing the number of distinct sets and improving
-  scalability. For \`exposureSetDefinition = "fills"\`, leave this at
-  \`1\`.
+  scalability. Must be \`1\` when \`exposureSetDefinition = "fills"\`.
+  Note that floor-division indexes comparators at the start of the bin,
+  while switchers may have up to \`binWidthDays - 1\` more days on A; on
+  average the difference is half a bin width.
 
 ## Value
 

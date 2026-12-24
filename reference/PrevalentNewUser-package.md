@@ -20,11 +20,13 @@ Useful links:
 
 ## Author
 
-**Maintainer**: Bill O'Brien <willjobrien@gmail.com>
+**Maintainer**: William O'Brien <wobrien@its.jnj.com>
 
 Authors:
 
-- Bill O'Brien <willjobrien@gmail.com>
+- William O'Brien <wobrien@its.jnj.com>
+
+- Marc Suchard <msuchard@ucla.edu>
 
 Other contributors:
 

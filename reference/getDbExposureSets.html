@@ -127,6 +127,11 @@ number of distinct sets and improves scalability; see
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
     <p>Observation-period eligibility is **not** checked here; that filter is
 applied by `CohortMethod::createStudyPopulation()` after the TCPS step.</p>
+<p>When `binWidthDays &gt; 1`, floor-division indexes comparators at exactly the
+bin floor, while switchers may have up to `binWidthDays - 1` more days on A
+(average half a bin width). This systematic difference is small relative to
+typical bin widths (≤ 15 days with 30-day bins) but should be noted when
+reporting.</p>
     </div>
     <div class="section level2">
     <h2 id="references">References<a class="anchor" aria-label="anchor" href="#references"></a></h2>
