@@ -156,8 +156,12 @@ FROM (
     FROM #switcher_sets
     WHERE exposure_set > 0
   ) us
-    ON  aec.cum_exposure_before              < us.exposure_set
-    AND aec.cum_exposure_before + aec.era_length > us.exposure_set
+    ON  aec.cum_exposure_before < us.exposure_set
+    AND {@exposure_set_definition == 'time'} ? {
+          aec.cum_exposure_before + aec.era_length >  us.exposure_set
+        } : {
+          aec.cum_exposure_before + aec.era_length >= us.exposure_set
+        }
   LEFT JOIN (
     SELECT
       CAST(subject_id AS VARCHAR(30)) AS person_id,

@@ -58,6 +58,12 @@ applied in [createStudyPopulation()].
 \details{
 Observation-period eligibility is **not** checked here; that filter is
 applied by `CohortMethod::createStudyPopulation()` after the TCPS step.
+
+When `binWidthDays > 1`, floor-division indexes comparators at exactly the
+bin floor, while switchers may have up to `binWidthDays - 1` more days on A
+(average half a bin width). This systematic difference is small relative to
+typical bin widths (≤ 15 days with 30-day bins) but should be noted when
+reporting.
 }
 \examples{
 \dontrun{

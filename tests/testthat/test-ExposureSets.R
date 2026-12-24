@@ -517,9 +517,9 @@ test_that("writeComparatorCohort writes correct rows for six-patient fixture", {
   expect_true(all(written$COHORT_DEFINITION_ID == 9999L))
   # Persons 3 (once), 4, 5, 6 (each twice)
   expect_setequal(written$SUBJECT_ID, c(3L, 4L, 4L, 5L, 5L, 6L, 6L))
-  # Person 3's cohort_end_date must equal switch9m (their censor_date)
+  # Person 3's cohort_end_date must equal switch9m - 1 (day before their switch)
   p3row <- written[written$SUBJECT_ID == 3L, ]
-  expect_equal(as.Date(p3row$COHORT_END_DATE), f$switch9m)
+  expect_equal(as.Date(p3row$COHORT_END_DATE), f$switch9m - 1L)
   # Index dates are the two switcher dates
   expect_setequal(
     unique(as.Date(written$COHORT_START_DATE)),
@@ -857,6 +857,100 @@ test_that("getDbExposureSets SQL and R reference agree with binWidthDays = 30", 
   rNorm   <- norm(rResult)
 
   expect_equal(nrow(sqlNorm), nrow(rNorm))
+  expect_equal(sqlNorm$exposure_set, rNorm$exposure_set)
+  expect_equal(sqlNorm$index_date,   rNorm$index_date)
+  expect_equal(sqlNorm$is_switcher,  rNorm$is_switcher)
+})
+
+test_that("getDbExposureSets SQL and R reference agree with exposureSetDefinition = 'fills'", {
+  skip_if(!eunomiaAvailable(), "Eunomia not installed")
+
+  # Three-person fills fixture (matches the R-only test at line ~165):
+  #   Person 1: 2 A fills, switches to B on the 3rd fill start (is_switcher, set 2)
+  #   Person 2: 1 A fill (long era) → eligible comparator in set 1 only; set 1
+  #             does not exist (only switcher is in set 2), so no comparator rows
+  #   Person 3: 3 A fills → comparator in set 2 (the only set), indexed at fill 2
+  fill1Start <- as.Date("2020-01-01")
+  fill2Start <- as.Date("2020-04-01")
+  fill3Start <- as.Date("2020-07-01")
+  switchDate <- fill3Start
+
+  treatmentA <- data.frame(
+    cohort_definition_id = 1L,
+    subject_id = c(1L, 1L, 2L, 3L, 3L, 3L),
+    cohort_start_date = c(
+      fill1Start, fill2Start,
+      fill1Start,
+      fill1Start, fill2Start, fill3Start
+    ),
+    cohort_end_date = c(
+      fill2Start - 1L, switchDate - 1L,
+      as.Date("2022-12-31"),
+      fill2Start - 1L, fill3Start - 1L, as.Date("2022-12-31")
+    ),
+    stringsAsFactors = FALSE
+  )
+  treatmentB <- data.frame(
+    cohort_definition_id = 2L,
+    subject_id = 1L,
+    cohort_start_date = switchDate,
+    cohort_end_date = as.Date("2022-12-31"),
+    stringsAsFactors = FALSE
+  )
+  observationPeriod <- data.frame(
+    person_id = c(1L, 2L, 3L),
+    observation_period_start_date = rep(as.Date("2019-01-01"), 3L),
+    observation_period_end_date   = rep(as.Date("2022-12-31"), 3L),
+    stringsAsFactors = FALSE
+  )
+
+  connectionDetails <- Eunomia::getEunomiaConnectionDetails()
+  conn <- DatabaseConnector::connect(connectionDetails)
+  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+
+  DatabaseConnector::insertTable(
+    connection = conn,
+    tableName = "main.cohort",
+    data = rbind(treatmentA, treatmentB),
+    createTable = TRUE,
+    dropTableIfExists = TRUE
+  )
+  DatabaseConnector::insertTable(
+    connection = conn,
+    tableName = "main.observation_period",
+    data = observationPeriod[, c(
+      "person_id",
+      "observation_period_start_date",
+      "observation_period_end_date"
+    )],
+    createTable = FALSE,
+    dropTableIfExists = FALSE
+  )
+
+  sqlResult <- getDbExposureSets(
+    connection             = conn,
+    cohortDatabaseSchema   = "main",
+    cohortTable            = "cohort",
+    targetCohortId         = 2L,
+    comparatorPoolCohortId = 1L,
+    exposureSetDefinition  = "fills"
+  )
+
+  rResult <- computeExposureSetsInR(
+    treatmentA        = treatmentA,
+    treatmentB        = treatmentB,
+    observationPeriod = observationPeriod,
+    exposureSetDefinition = "fills"
+  )
+
+  norm <- function(df) df[order(df$person_id, df$exposure_set), ]
+  sqlNorm <- norm(as.data.frame(sqlResult))
+  rNorm   <- norm(rResult)
+
+  # Both should return exactly two rows: switcher (person 1) and comparator
+  # (person 3, indexed at fill2Start).
+  expect_equal(nrow(sqlNorm), nrow(rNorm))
+  expect_equal(sqlNorm$person_id,    rNorm$person_id)
   expect_equal(sqlNorm$exposure_set, rNorm$exposure_set)
   expect_equal(sqlNorm$index_date,   rNorm$index_date)
   expect_equal(sqlNorm$is_switcher,  rNorm$is_switcher)

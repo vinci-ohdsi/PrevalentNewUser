@@ -1,1 +1,4 @@
 extras/manuscript/
+.DS_Store
+*.tar.gz
+docs/

@@ -18,11 +18,12 @@ Useful links:
 
 }
 \author{
-\strong{Maintainer}: Bill O'Brien \email{willjobrien@gmail.com}
+\strong{Maintainer}: William O'Brien \email{wobrien@its.jnj.com}
 
 Authors:
 \itemize{
-  \item Bill O'Brien \email{willjobrien@gmail.com}
+  \item William O'Brien \email{wobrien@its.jnj.com}
+  \item Marc Suchard \email{msuchard@ucla.edu}
 }
 
 Other contributors:

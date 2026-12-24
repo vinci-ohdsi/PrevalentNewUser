@@ -600,6 +600,190 @@ confuse users and CRAN reviewers.
 
 ---
 
+## Phase 7: Code-review fixes (second round)
+
+### Step 7.1 — Fix fills join condition in SQL [x]
+
+**Goal:** Step 4.5 changed the second join condition from `>=` to `>` to fix the
+era-boundary bug for `"time"` mode. In `"fills"` mode `era_length = 1`, so the
+revised condition becomes `cum_exposure_before < E AND cum_exposure_before + 1 > E`,
+i.e. `E-1 < E < E`, which no integer satisfies. Result: no comparators are returned
+from the database when `exposureSetDefinition = "fills"`. The R reference is
+unaffected because it uses a function-based approach rather than the cumulative-sum
+join.
+
+**Files:** `inst/sql/sql_server/GetExposureSets.sql`,
+`tests/testthat/test-ExposureSets.R`
+
+**Changes:**
+1. In `GetExposureSets.sql` Step 3, make the second join condition conditional:
+   ```sql
+   ON  aec.cum_exposure_before < us.exposure_set
+   AND {@exposure_set_definition == 'time'} ? {
+         aec.cum_exposure_before + aec.era_length > us.exposure_set
+       } : {
+         aec.cum_exposure_before + aec.era_length >= us.exposure_set
+       }
+   ```
+   For `"time"` this preserves the Step 4.5 fix (strict `>`). For `"fills"` it
+   restores the original `>=`, which is correct because a person who has completed
+   exactly E fills has `cum_exposure_before + 1 = E` and `>= E` holds.
+2. Add a test in `test-ExposureSets.R` that runs both `computeExposureSetsInR`
+   and `getDbExposureSets` with `exposureSetDefinition = "fills"` on the same
+   small fixture and asserts that the two results agree. This is the missing
+   database-vs-R test the review flagged.
+
+**Tests:**
+- `devtools::test(filter = "ExposureSets")` — the new fills agreement test passes;
+  all existing tests continue to pass.
+
+**Depends on:** 4.5
+
+---
+
+### Step 7.2 — Fix vignette: removeDuplicateSubjects [x]
+
+**Goal:** `createGetDbCohortMethodDataArgs()` defaults to
+`removeDuplicateSubjects = "keep first, truncate to second"`. Because future
+switchers now correctly appear as comparators in the smaller sets they pass through,
+almost every switcher above the minimum set is in both cohort 2 (target) and cohort
+9999 (comparator). The default keeps whichever cohort entry is earlier in time;
+comparator rows are earlier, so nearly all switcher rows are silently dropped from
+the target arm. The vignette must override this default and explain why.
+
+**Files:** `vignettes/UsingWithCohortMethod.Rmd`
+
+**Changes:**
+1. In both `createGetDbCohortMethodDataArgs()` calls (the minimal example and the
+   full study setup block), add:
+   ```r
+   removeDuplicateSubjects = "keep all"
+   ```
+2. Add a short prose paragraph near the first occurrence explaining why `"keep all"`
+   is required: future switchers are intentionally in both cohorts (once as a
+   comparator indexed earlier, once as a switcher indexed at their B start), and
+   discarding either row would invalidate the PNU design.
+
+**Tests:** No R code to test — visual inspection of vignette output. Run
+`devtools::check()` to confirm the vignette still builds without errors.
+
+**Depends on:** 3.1, 4.4
+
+---
+
+### Step 7.3 — Fix comparator censor date and risk window **[DECISION POINT]** [x]
+
+**Goal:** `writeComparatorCohort()` sets each future switcher's `cohort_end_date`
+to their B start date, intending to censor their comparator follow-up at that point.
+But the vignette uses `endAnchor = "cohort start"`, so CohortMethod ignores
+`cohort_end_date` entirely. Once Step 7.2 is applied (`"keep all"`), a future
+switcher contributes up to 365 days as a comparator AND their full follow-up as a
+switcher, and their outcome can be counted in both arms. Two related sub-issues:
+
+- The end date is `B_start`, not `B_start - 1`. An event on the exact switch day
+  would be counted in both arms even with the correct anchor.
+
+**Decision needed before writing code:**
+
+**Option A — Per-protocol (recommended):** Censor comparators at their switch.
+  - Change `writeComparatorCohort()`: use `censor_date - 1` instead of
+    `censor_date` as `cohort_end_date` (avoids double-counting on the switch day).
+  - Change both `createStudyPopulationArgs()` calls in the vignette:
+    `endAnchor = "cohort end"`, `riskWindowEnd = 0L`.
+  - Add prose explaining that comparator follow-up is capped at the day before
+    their switch to prevent outcome double-counting.
+  - Update the `writeComparatorCohort` test that checks the `cohort_end_date`
+    value.
+
+**Option B — Intention-to-treat:** Keep `endAnchor = "cohort start"` and document
+  that the analysis is ITT — comparators who later switch contribute their full
+  follow-up to the comparator arm. Add a prominent warning in the vignette that
+  this means their outcome can be counted in both arms, and that Option A is
+  preferred for per-protocol analyses.
+
+Present a recommendation and wait for a decision before writing code.
+
+**Depends on:** 1.2, 3.1, 7.2
+
+---
+
+### Step 7.4 — Defensive row-count check and binning documentation [x]
+
+**Goal:** Two smaller issues from the review. (1) `population$exposureSet <-
+pop$exposure_set` silently misaligns the column if the left join in `fitTcps` ever
+produces duplicate rows due to a future bug — adding a `stopifnot` turns that into
+an immediate error. (2) `binWidthDays > 1` with `exposureSetDefinition = "fills"`
+is not meaningful (each fill is already a discrete unit) and the docs don't say so.
+(3) The binning documentation should acknowledge that floor-division means
+comparators are indexed at exactly the bin floor while switchers may have up to
+`binWidthDays - 1` more days on A (average half a bin); document this.
+
+**Files:** `R/Tcps.R`, `R/ExposureSets.R`
+
+**Changes:**
+1. In `R/Tcps.R`, before each of the two `population$exposureSet <- pop$exposure_set`
+   assignments (lines ~281 and ~386), add:
+   ```r
+   stopifnot(nrow(pop) == nrow(population))
+   ```
+2. In `R/ExposureSets.R`, in `computeExposureSetsInR()` and `getDbExposureSets()`,
+   add a checkmate assertion that `binWidthDays == 1L` when
+   `exposureSetDefinition == "fills"`, or at minimum a `checkmate::assert` warning.
+   Recommended: treat it as an error — `binWidthDays > 1` with fills is never
+   correct.
+3. In the `@details` of `getDbExposureSets()` and `computeExposureSetsInR()`,
+   add a sentence noting that floor-division binning indexes comparators at the
+   start of each bin, while switchers may have up to `binWidthDays - 1` more days
+   on A; the average difference is half a bin width.
+
+**Tests:**
+- `devtools::test(filter = "ExposureSets")` and `devtools::test(filter = "Tcps")` —
+  all pass.
+- Verify that calling `computeExposureSetsInR(..., binWidthDays = 30,
+  exposureSetDefinition = "fills")` now throws a checkmate error.
+
+**Depends on:** 5.1
+
+---
+
+### Step 7.5 — Repository hygiene: .gitignore and committed build artifacts [x]
+
+**Goal:** `.DS_Store` (root and `extras/`), `PrevalentNewUser_0.0.1.tar.gz`, and
+the entire `docs/` pkgdown output are tracked by git. The tarball and `.DS_Store`
+are not in `.gitignore`, so they will reappear after every build and clutter the
+working tree. `docs/CLAUDE.md` (a copy inside the pkgdown site) is a minor
+information-exposure concern. Add all of these to `.gitignore`. Then remove them
+from git tracking with `git rm --cached`.
+
+**Files:** `.gitignore`
+
+**Changes:**
+1. Add to `.gitignore`:
+   ```
+   .DS_Store
+   *.tar.gz
+   docs/
+   ```
+   `.Rbuildignore` already excludes `docs/` from the package tarball (Step 6.1);
+   this step keeps it out of git as well.
+2. After committing the `.gitignore` change, run:
+   ```bash
+   git rm --cached .DS_Store extras/.DS_Store PrevalentNewUser_0.0.1.tar.gz
+   git rm -r --cached docs/
+   ```
+   These commands stage the deletions from git tracking without removing the files
+   from disk. Commit the result.
+
+**Note:** Per the CLAUDE.md protocol, only the `.gitignore` file change is made
+here. The `git rm --cached` and commit are left for the developer to execute.
+
+**Tests:** After the developer commits, `git status` should show none of the listed
+files as tracked. `devtools::check()` — 0 errors | 0 warnings | 0 notes.
+
+**Depends on:** 6.1 (`.Rbuildignore` for `docs/`)
+
+---
+
 ## Decisions log
 
 | Step | Decision | Choice | Rationale |
@@ -623,3 +807,8 @@ confuse users and CRAN reviewers.
 | 6.1 | docs/ added to .Rbuildignore | Yes | Pkgdown output directory caused two CHECK NOTEs (non-portable paths, non-standard top-level dir); excluded from tarball |
 | 6.2 | fitTcps, getDbExposureSets, writeComparatorCohort kept as \dontrun{} | Yes | --as-cran runs \donttest{}; those three examples use ... placeholders or reference undefined conn, so they cannot run; createTcpsArgs uses \donttest{} since it needs no database |
 | 6.3 | NEWS.md entirely rewritten | Yes | All entries described Phase 0 deleted functions; rewritten to list only the four currently-exported functions |
+| 7.1 | Conditional join operator for fills vs time | Conditional SqlRender branch | Step 4.5 fix (> not >=) is correct for time mode but breaks fills where era_length = 1; fills needs >= to match the E-th fill exactly |
+| 7.2 | removeDuplicateSubjects default drops switchers | "keep all" required | Future switchers appear in both cohorts; default "keep first" silently discards the switcher row because the comparator index date is earlier |
+| 7.3 | Per-protocol vs ITT censoring | Option A (per-protocol) | cohort_end_date = censor_date - 1 to avoid double-counting outcomes on the switch day; endAnchor = "cohort end" with riskWindowEnd = 0 so CohortMethod uses it |
+| 7.4 | Error vs warning for fills + binWidthDays > 1 | Error | Binning fills is methodologically meaningless (each fill is a discrete unit); a warning could be silently ignored |
+| 7.5 | docs/ excluded from git via .gitignore | Yes | Already excluded from tarball via .Rbuildignore (Step 6.1); .gitignore prevents pkgdown output from being re-tracked after git rm --cached |

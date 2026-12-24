@@ -106,7 +106,10 @@
 #'   `floor(E / binWidthDays) * binWidthDays`. `1` (the default) reproduces
 #'   the exact-day design from Suissa et al. `30` groups patients within the
 #'   same 30-day window, reducing the number of distinct sets and improving
-#'   scalability. For `exposureSetDefinition = "fills"`, leave this at `1`.
+#'   scalability. Must be `1` when `exposureSetDefinition = "fills"`. Note
+#'   that floor-division indexes comparators at the start of the bin, while
+#'   switchers may have up to `binWidthDays - 1` more days on A; on average
+#'   the difference is half a bin width.
 #'
 #' @return A data frame with one row per (person, exposure-set) pair:
 #'   \describe{
@@ -139,6 +142,12 @@ computeExposureSetsInR <- function(treatmentA,
   )
   checkmate::assertChoice(exposureSetDefinition, c("time", "fills"))
   checkmate::assertInt(binWidthDays, lower = 1L)
+  if (exposureSetDefinition == "fills" && binWidthDays != 1L) {
+    stop(
+      "'binWidthDays' must be 1 when exposureSetDefinition = \"fills\"; ",
+      "each fill is already a discrete unit and cannot be meaningfully binned."
+    )
+  }
   checkmate::assertNames(names(treatmentA),
     must.include = c("subject_id", "cohort_start_date", "cohort_end_date")
   )
@@ -316,6 +325,12 @@ computeExposureSetsInR <- function(treatmentA,
 #' Observation-period eligibility is **not** checked here; that filter is
 #' applied by `CohortMethod::createStudyPopulation()` after the TCPS step.
 #'
+#' When `binWidthDays > 1`, floor-division indexes comparators at exactly the
+#' bin floor, while switchers may have up to `binWidthDays - 1` more days on A
+#' (average half a bin width). This systematic difference is small relative to
+#' typical bin widths (≤ 15 days with 30-day bins) but should be noted when
+#' reporting.
+#'
 #' @references
 #' Suissa S, Moodie EE, Dell'Aniello S. Prevalent new-user cohort designs for
 #' comparative drug effect studies by time-conditional propensity scores.
@@ -357,6 +372,12 @@ getDbExposureSets <- function(connection,
   checkmate::assertChoice(exposureSetDefinition, c("time", "fills"), add = errorMessages)
   checkmate::assertInt(binWidthDays, lower = 1L, add = errorMessages)
   checkmate::reportAssertions(collection = errorMessages)
+  if (exposureSetDefinition == "fills" && binWidthDays != 1L) {
+    stop(
+      "'binWidthDays' must be 1 when exposureSetDefinition = \"fills\"; ",
+      "each fill is already a discrete unit and cannot be meaningfully binned."
+    )
+  }
 
   ParallelLogger::logInfo("Computing exposure sets on database")
 
@@ -435,14 +456,15 @@ getDbExposureSets <- function(connection,
 #'
 #' @details
 #' When `exposureSets` contains a `censor_date` column (produced by
-#' [getDbExposureSets()]), `cohort_end_date` is set to `censor_date` for rows
-#' where it is non-`NA` (i.e. the comparator later switched to B). This
-#' truncates the comparator's follow-up at their own switch date, preventing
-#' an immortal-time artefact. For rows with no `censor_date` or where it is
-#' `NA`, `cohort_end_date` defaults to `index_date + 36500` days (~100 years)
-#' as an open-ended placeholder. CohortMethod censors follow-up at the CDM
-#' observation period end date when building the study population, so the
-#' placeholder does not inflate follow-up time.
+#' [getDbExposureSets()]), `cohort_end_date` is set to `censor_date - 1` for
+#' rows where it is non-`NA` (i.e. the comparator later switched to B). Using
+#' the day *before* the switch date truncates the comparator's follow-up
+#' without double-counting an outcome that occurs on the switch day itself,
+#' preventing an immortal-time artefact. For rows with no `censor_date` or
+#' where it is `NA`, `cohort_end_date` defaults to `index_date + 36500` days
+#' (~100 years) as an open-ended placeholder. CohortMethod censors follow-up
+#' at the CDM observation period end date when building the study population,
+#' so the placeholder does not inflate follow-up time.
 #'
 #' @param connection A `DatabaseConnector` connection object.
 #' @param cohortDatabaseSchema Schema name that contains `cohortTable`.
@@ -512,7 +534,7 @@ writeComparatorCohort <- function(connection,
   cohortEndDate <- as.Date(comparators$index_date) + 36500L
   if ("censor_date" %in% names(comparators)) {
     hasCensor <- !is.na(comparators$censor_date)
-    cohortEndDate[hasCensor] <- as.Date(comparators$censor_date[hasCensor])
+    cohortEndDate[hasCensor] <- as.Date(comparators$censor_date[hasCensor]) - 1L
   }
 
   # numeric (64-bit IEEE double) is exact for integers up to 2^53 and avoids

@@ -278,6 +278,7 @@ fitTcps <- function(population, cohortMethodData, exposureSets, tcpsArgs) {
   if (nrow(covariates) == 0L) {
     message("No covariates found; propensityScore set to 0.5 for all persons.")
     population$propensityScore <- 0.5
+    stopifnot(nrow(pop) == nrow(population))
     population$exposureSet <- pop$exposure_set
     return(population)
   }
@@ -383,6 +384,7 @@ fitTcps <- function(population, cohortMethodData, exposureSets, tcpsArgs) {
   ps[matchIdx[valid]] <- 1.0 / (1.0 + exp(-lpAll$lp[valid]))
 
   population$propensityScore <- ps
+  stopifnot(nrow(pop) == nrow(population))
   population$exposureSet <- pop$exposure_set
 
   # Drop rows with no propensity score and report the breakdown
